@@ -593,7 +593,7 @@
 // ============================================================
 //  STEP 1: Paste your Google Apps Script Web App URL below
 // ============================================================
-const SCRIPT_URL = "https://script.google.com/macros/library/d/1azOi620Op4t3xR2FJ2lanJgR8Bx2nHMlKH2sYY32fF69VPo5wSCVNx6z/2";
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyM1m39HEkHdtHrn-8BBPPVdnbCiNl1MIgysGoB1Z4Mec57PeAbX1X6HOn3Xph7vXsW/exec";
 // ============================================================
 
 let menuData = { categories: [], items: [] };
@@ -603,19 +603,50 @@ let editingBadges = [];
 let tempIngredients = [];
 let tempSteps = [];
 
-async function api(action, payload = {}) {
-  setSyncing(true);
-  try {
-    // GET + URL params avoids CORS preflight when running from a local file or static host
-    const url = SCRIPT_URL + "?action=" + encodeURIComponent(action)
-              + "&data=" + encodeURIComponent(JSON.stringify(payload));
-    const res  = await fetch(url, { method:"GET", redirect:"follow" });
-    const text = await res.text();
-    const json = JSON.parse(text);
-    if (json.error) throw new Error(json.error);
-    setSyncing(false, false);
-    return json;
-  } catch(err) { setSyncing(false, true); throw err; }
+function api(action, payload = {}) {
+  // JSONP completely bypasses CORS — works from any host including GitHub Pages
+  return new Promise((resolve, reject) => {
+    setSyncing(true);
+    const callbackName = "cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+    const url = SCRIPT_URL
+              + "?action="   + encodeURIComponent(action)
+              + "&data="     + encodeURIComponent(JSON.stringify(payload))
+              + "&callback=" + callbackName;
+
+    const script = document.createElement("script");
+    script.src = url;
+
+    const timer = setTimeout(() => {
+      cleanup();
+      setSyncing(false, true);
+      reject(new Error("Request timed out. Check your Script URL and deployment settings."));
+    }, 15000);
+
+    window[callbackName] = function(data) {
+      cleanup();
+      if (data.error) {
+        setSyncing(false, true);
+        reject(new Error(data.error));
+      } else {
+        setSyncing(false, false);
+        resolve(data);
+      }
+    };
+
+    function cleanup() {
+      clearTimeout(timer);
+      delete window[callbackName];
+      if (script.parentNode) script.parentNode.removeChild(script);
+    }
+
+    script.onerror = function() {
+      cleanup();
+      setSyncing(false, true);
+      reject(new Error("Could not reach Google Sheets. Check your Script URL."));
+    };
+
+    document.head.appendChild(script);
+  });
 }
 
 function setSyncing(syncing, error) {
